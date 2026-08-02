@@ -83,3 +83,21 @@ func TestResolveServeRootPreservesExplicitMissingVault(t *testing.T) {
 		t.Fatalf("showcase db: %v", err)
 	}
 }
+
+func TestReadOnlyFromEnv(t *testing.T) {
+	t.Setenv("MEMEX_READ_ONLY", "true")
+	readOnly, err := readOnlyFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !readOnly {
+		t.Fatal("read-only mode is false")
+	}
+}
+
+func TestReadOnlyFromEnvRejectsInvalidValue(t *testing.T) {
+	t.Setenv("MEMEX_READ_ONLY", "enabled")
+	if _, err := readOnlyFromEnv(); err == nil {
+		t.Fatal("expected an error")
+	}
+}

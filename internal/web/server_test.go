@@ -61,6 +61,66 @@ func TestInfoHandlerReturnsAbsoluteDefaultVault(t *testing.T) {
 	}
 }
 
+func TestReadOnlyServerRejectsWriteCommandsAndExternalVaults(t *testing.T) {
+	root := t.TempDir()
+	s, err := store.Init(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	server := Server{Root: root, ReadOnly: true}
+	handler := server.runHandler()
+	for _, body := range []string{
+		`{"argv":["init"]}`,
+		`{"argv":["query","note"],"vault":"/tmp/other-vault"}`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/run", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want %d for %s", res.Code, http.StatusForbidden, body)
+		}
+	}
+}
+
+func TestReadOnlyServerAllowsReadCommands(t *testing.T) {
+	root := t.TempDir()
+	s, err := store.Init(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateType("note"); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	server := Server{Root: root, ReadOnly: true}
+	req := httptest.NewRequest(http.MethodPost, "/api/run", strings.NewReader(`{"argv":["type","list"],"vault":"`+root+`"}`))
+	res := httptest.NewRecorder()
+	server.runHandler().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", res.Code, http.StatusOK)
+	}
+	var result app.Result
+	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if !result.OK {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestReadOnlyServerRejectsAssetUploads(t *testing.T) {
+	root := t.TempDir()
+	server := Server{Root: root, ReadOnly: true}
+	req := httptest.NewRequest(http.MethodPost, "/api/assets", nil)
+	res := httptest.NewRecorder()
+	server.assetUploadHandler().ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want %d", res.Code, http.StatusForbidden)
+	}
+}
+
 func TestRenderPlantUMLSVG(t *testing.T) {
 	if _, err := exec.LookPath("plantuml"); err != nil {
 		t.Skip("plantuml is not installed")

@@ -23,8 +23,9 @@ import (
 var embeddedDist embed.FS
 
 type Server struct {
-	Root string
-	Addr string
+	Root     string
+	Addr     string
+	ReadOnly bool
 }
 
 type RunRequest struct {
@@ -47,9 +48,20 @@ func (s Server) ListenAndServe() error {
 	}
 	s.Root = root
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/run", s.runHandler())
+	mux.HandleFunc("/api/info", s.infoHandler())
+	mux.HandleFunc("/api/assets", s.assetUploadHandler())
+	mux.HandleFunc("/api/file", s.vaultFileHandler())
+	mux.HandleFunc("/api/plantuml", plantUMLHandler)
+	mux.Handle("/", staticHandler())
+	fmt.Printf("Memex web listening on http://%s\nDefault vault: %s\n", s.Addr, s.Root)
+	return http.ListenAndServe(s.Addr, mux)
+}
+
+func (s Server) runHandler() http.HandlerFunc {
 	runner := app.NewRunner(s.Root)
 	locks := &vaultLocks{locks: make(map[string]*sync.Mutex)}
-	runHandler := func(w http.ResponseWriter, r *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -59,8 +71,16 @@ func (s Server) ListenAndServe() error {
 			writeJSON(w, app.Fail("bad_request", err.Error()))
 			return
 		}
+		if s.ReadOnly && !sameVault(req.Vault, s.Root) {
+			writeErrorJSON(w, http.StatusForbidden, "read_only", "read-only mode only allows the default vault")
+			return
+		}
+		if s.ReadOnly && !readOnlyCommand(req.Argv) {
+			writeErrorJSON(w, http.StatusForbidden, "read_only", "read-only mode does not allow this command")
+			return
+		}
 		reqRunner := runner
-		if req.Vault != "" {
+		if req.Vault != "" && !sameVault(req.Vault, s.Root) {
 			reqRunner = app.NewRunner(req.Vault)
 		}
 		if req.Stdin != nil {
@@ -71,14 +91,6 @@ func (s Server) ListenAndServe() error {
 		result := reqRunner.Run(context.Background(), req.Argv)
 		writeJSON(w, result)
 	}
-	mux.HandleFunc("/api/run", runHandler)
-	mux.HandleFunc("/api/info", s.infoHandler())
-	mux.HandleFunc("/api/assets", s.assetUploadHandler())
-	mux.HandleFunc("/api/file", s.vaultFileHandler())
-	mux.HandleFunc("/api/plantuml", plantUMLHandler)
-	mux.Handle("/", staticHandler())
-	fmt.Printf("Memex web listening on http://%s\nDefault vault: %s\n", s.Addr, s.Root)
-	return http.ListenAndServe(s.Addr, mux)
 }
 
 func (s Server) infoHandler() http.HandlerFunc {
@@ -102,6 +114,7 @@ func (s Server) infoHandler() http.HandlerFunc {
 			"showcase_vault":        showcaseRoot,
 			"showcase_exists":       showcaseErr == nil && showcaseStatErr == nil && !showcaseInfo.IsDir(),
 			"showcase_start_object": "workspace.memex",
+			"read_only":             s.ReadOnly,
 		}))
 	}
 }
@@ -165,6 +178,10 @@ func (s Server) assetUploadHandler() http.HandlerFunc {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		if s.ReadOnly {
+			writeErrorJSON(w, http.StatusForbidden, "read_only", "read-only mode does not allow asset uploads")
+			return
+		}
 		if err := r.ParseMultipartForm(32 << 20); err != nil {
 			writeJSON(w, app.Fail("bad_request", err.Error()))
 			return
@@ -196,6 +213,10 @@ func (s Server) vaultFileHandler() http.HandlerFunc {
 		}
 		root := s.Root
 		if vault := strings.TrimSpace(r.URL.Query().Get("vault")); vault != "" {
+			if s.ReadOnly && !sameVault(vault, s.Root) {
+				writeErrorJSON(w, http.StatusForbidden, "read_only", "read-only mode only allows the default vault")
+				return
+			}
 			root = vault
 		}
 		target := strings.TrimSpace(r.URL.Query().Get("path"))
@@ -276,6 +297,48 @@ func (v *vaultLocks) lock(root string) func() {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErrorJSON(w http.ResponseWriter, status int, kind, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(app.Fail(kind, message))
+}
+
+func sameVault(candidate, root string) bool {
+	if strings.TrimSpace(candidate) == "" {
+		return true
+	}
+	candidateAbs, candidateErr := filepath.Abs(candidate)
+	rootAbs, rootErr := filepath.Abs(root)
+	return candidateErr == nil && rootErr == nil && candidateAbs == rootAbs
+}
+
+func readOnlyCommand(argv []string) bool {
+	if len(argv) == 0 {
+		return false
+	}
+	switch argv[0] {
+	case "status", "get", "query", "links", "backlinks", "issues":
+		return true
+	case "vault":
+		return len(argv) == 2 && argv[1] == "info"
+	case "type":
+		return len(argv) >= 1 && (len(argv) == 1 || argv[1] == "list" || argv[1] == "show")
+	case "field":
+		return len(argv) >= 2 && argv[1] == "list"
+	case "object":
+		return len(argv) >= 2 && (argv[1] == "get" || argv[1] == "list")
+	case "graph":
+		if len(argv) < 2 {
+			return false
+		}
+		return argv[1] == "export" || argv[1] == "query" || argv[1] == "views" || (argv[1] == "view" && len(argv) >= 3 && argv[2] == "validate")
+	case "body":
+		return len(argv) >= 2 && argv[1] == "path"
+	default:
+		return false
+	}
 }
 
 func staticHandler() http.Handler {
