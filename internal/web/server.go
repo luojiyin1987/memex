@@ -47,6 +47,7 @@ func (s Server) ListenAndServe() error {
 		return err
 	}
 	s.Root = root
+	fmt.Printf("Memex web listening on http://%s\nDefault vault: %s\n", s.Addr, s.Root)
 	return http.ListenAndServe(s.Addr, s.routes())
 }
 
