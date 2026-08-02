@@ -52,17 +52,23 @@ func Execute() error {
 			argv = optimizeJSONArgs(argv)
 			if len(argv) > 0 && argv[0] == "serve" {
 				addr := "127.0.0.1:8765"
+				readOnly, err := readOnlyFromEnv()
+				if err != nil {
+					return err
+				}
 				for i := 1; i < len(argv); i++ {
 					if argv[i] == "--addr" && i+1 < len(argv) {
 						addr = argv[i+1]
 						i++
+					} else if argv[i] == "--read-only" {
+						readOnly = true
 					}
 				}
 				serveRoot, err := resolveServeRoot(rootDir, rootDirExplicit)
 				if err != nil {
 					return err
 				}
-				return web.Server{Root: serveRoot, Addr: addr}.ListenAndServe()
+				return web.Server{Root: serveRoot, Addr: addr, ReadOnly: readOnly}.ListenAndServe()
 			}
 			runner := app.NewRunner(rootDir)
 			runner.Stdin = os.Stdin
@@ -77,6 +83,18 @@ func Execute() error {
 		},
 	}
 	return root.Execute()
+}
+
+func readOnlyFromEnv() (bool, error) {
+	value := strings.TrimSpace(os.Getenv("MEMEX_READ_ONLY"))
+	if value == "" {
+		return false, nil
+	}
+	readOnly, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("MEMEX_READ_ONLY must be true or false")
+	}
+	return readOnly, nil
 }
 
 func preprocess(args []string) ([]string, error) {

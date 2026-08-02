@@ -220,7 +220,15 @@ To open a specific vault as the server default, pass it explicitly:
 ./mmx -C /path/to/vault serve --addr 127.0.0.1:8766
 ```
 
-The Web UI reads the server default on startup and keeps the Showcase available in the vault switcher. `MEMEX_SHOWCASE_VAULT=/custom/path` can override the bundled vault location for packaged or isolated environments.
+For a public read-only deployment, start the server with `--read-only` or set `MEMEX_READ_ONLY=true`:
+
+```sh
+./mmx -C /path/to/vault serve --addr 0.0.0.0:8766 --read-only
+```
+
+Read-only mode blocks write commands, asset uploads, and PlantUML rendering. It only allows the server default vault.
+
+The Web UI reads the server default on startup. In writable mode, it keeps the Showcase available in the vault switcher. Read-only mode hides the vault switcher and uses only the server default. `MEMEX_SHOWCASE_VAULT=/custom/path` can override the bundled vault location for packaged or isolated environments.
 
 Read-only public deployments use stable content routes instead of exposing internal UI state in query parameters. For example, `company.kernel` is available at `/companies/kernel` and `investor.accel` at `/investors/accel`. Existing query-string detail links remain readable and are replaced with their canonical content route after loading.
 
