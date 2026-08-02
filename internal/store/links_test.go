@@ -169,7 +169,11 @@ func TestSetValueTxResolvesFieldLinksWithinTransaction(t *testing.T) {
 	if !resolvedByTarget["note.source"] {
 		t.Fatal("self-reference is unresolved inside transaction")
 	}
-	if resolvedByTarget["note.missing"] {
+	missingResolved, exists := resolvedByTarget["note.missing"]
+	if !exists {
+		t.Fatal("missing target link was not created")
+	}
+	if missingResolved {
 		t.Fatal("missing target is resolved")
 	}
 }
