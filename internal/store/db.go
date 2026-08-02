@@ -13,11 +13,20 @@ import (
 const DBPath = ".memex/memex.db"
 
 type Store struct {
-	DB   *sql.DB
-	Root string
+	DB       *sql.DB
+	Root     string
+	ReadOnly bool
 }
 
 func Open(root string) (*Store, error) {
+	return open(root, false)
+}
+
+func OpenReadOnly(root string) (*Store, error) {
+	return open(root, true)
+}
+
+func open(root string, readOnly bool) (*Store, error) {
 	root, err := normalizeRoot(root)
 	if err != nil {
 		return nil, err
@@ -26,16 +35,18 @@ func Open(root string) (*Store, error) {
 	if _, err := os.Stat(dbPath); err != nil {
 		return nil, fmt.Errorf("Memex database not found at %s; run mmx init", dbPath)
 	}
-	db, err := openSQLite(dbPath)
+	db, err := openSQLite(dbPath, readOnly)
 	if err != nil {
 		return nil, err
 	}
 	configureDB(db)
-	if _, err := db.Exec(`PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;`); err != nil {
-		_ = db.Close()
-		return nil, err
+	if !readOnly {
+		if _, err := db.Exec(`PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;`); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
 	}
-	return &Store{DB: db, Root: root}, nil
+	return &Store{DB: db, Root: root, ReadOnly: readOnly}, nil
 }
 
 func Init(root string) (*Store, error) {
@@ -49,7 +60,7 @@ func Init(root string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Join(root, "bodies"), 0755); err != nil {
 		return nil, err
 	}
-	db, err := openSQLite(filepath.Join(root, DBPath))
+	db, err := openSQLite(filepath.Join(root, DBPath), false)
 	if err != nil {
 		return nil, err
 	}
@@ -71,13 +82,16 @@ func configureDB(db *sql.DB) {
 	db.SetMaxIdleConns(1)
 }
 
-func openSQLite(path string) (*sql.DB, error) {
+func openSQLite(path string, readOnly bool) (*sql.DB, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
 	u := url.URL{Scheme: "file", Path: path}
 	q := u.Query()
+	if readOnly {
+		q.Set("mode", "ro")
+	}
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "foreign_keys(1)")
 	u.RawQuery = q.Encode()

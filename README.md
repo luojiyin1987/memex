@@ -226,7 +226,7 @@ For a public read-only deployment, start the server with `--read-only` or set `M
 ./mmx -C /path/to/vault serve --addr 0.0.0.0:8766 --read-only
 ```
 
-Read-only mode blocks write commands and asset uploads. It only allows the server default vault.
+Read-only mode blocks write commands, asset uploads, and PlantUML rendering. It only allows the server default vault.
 
 The Web UI reads the server default on startup and keeps the Showcase available in the vault switcher. `MEMEX_SHOWCASE_VAULT=/custom/path` can override the bundled vault location for packaged or isolated environments.
 

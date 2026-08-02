@@ -15,8 +15,9 @@ import (
 )
 
 type Runner struct {
-	Root  string
-	Stdin io.Reader
+	Root     string
+	Stdin    io.Reader
+	ReadOnly bool
 }
 
 func NewRunner(root string) *Runner {
@@ -922,7 +923,13 @@ func runeLen(s string) int {
 }
 
 func (r *Runner) withStore(fn func(*store.Store) Result) Result {
-	s, err := store.Open(r.Root)
+	var s *store.Store
+	var err error
+	if r.ReadOnly {
+		s, err = store.OpenReadOnly(r.Root)
+	} else {
+		s, err = store.Open(r.Root)
+	}
 	if err != nil {
 		return fromErr(err)
 	}
@@ -931,6 +938,9 @@ func (r *Runner) withStore(fn func(*store.Store) Result) Result {
 }
 
 func currentIssues(s *store.Store) ([]domain.Issue, error) {
+	if s.ReadOnly {
+		return s.Issues()
+	}
 	if err := s.RevalidateAll(); err != nil {
 		return nil, err
 	}

@@ -47,19 +47,25 @@ func (s Server) ListenAndServe() error {
 		return err
 	}
 	s.Root = root
+	return http.ListenAndServe(s.Addr, s.routes())
+}
+
+func (s Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/run", s.runHandler())
 	mux.HandleFunc("/api/info", s.infoHandler())
 	mux.HandleFunc("/api/assets", s.assetUploadHandler())
 	mux.HandleFunc("/api/file", s.vaultFileHandler())
-	mux.HandleFunc("/api/plantuml", plantUMLHandler)
+	if !s.ReadOnly {
+		mux.HandleFunc("/api/plantuml", plantUMLHandler)
+	}
 	mux.Handle("/", staticHandler())
-	fmt.Printf("Memex web listening on http://%s\nDefault vault: %s\n", s.Addr, s.Root)
-	return http.ListenAndServe(s.Addr, mux)
+	return mux
 }
 
 func (s Server) runHandler() http.HandlerFunc {
 	runner := app.NewRunner(s.Root)
+	runner.ReadOnly = s.ReadOnly
 	locks := &vaultLocks{locks: make(map[string]*sync.Mutex)}
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -333,7 +339,16 @@ func readOnlyCommand(argv []string) bool {
 		if len(argv) < 2 {
 			return false
 		}
-		return argv[1] == "export" || argv[1] == "query" || argv[1] == "views" || (argv[1] == "view" && len(argv) >= 3 && argv[2] == "validate")
+		switch argv[1] {
+		case "export", "query":
+			return true
+		case "views":
+			return len(argv) == 2 || (len(argv) == 3 && argv[2] == "list")
+		case "view":
+			return len(argv) >= 3 && argv[2] == "validate"
+		default:
+			return false
+		}
 	case "body":
 		return len(argv) >= 2 && argv[1] == "path"
 	default:
