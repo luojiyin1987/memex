@@ -112,7 +112,7 @@ func TestRefreshBodyUpdatesLinkResolutionWithoutBodyChange(t *testing.T) {
 	}
 }
 
-func TestCreateObjectResolvesFieldLinksWithinTransaction(t *testing.T) {
+func TestSetValueTxResolvesFieldLinksWithinTransaction(t *testing.T) {
 	s, err := Init(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -128,25 +128,46 @@ func TestCreateObjectResolvesFieldLinksWithinTransaction(t *testing.T) {
 	if _, err := s.CreateObject("note", "note.target", "Target", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateObject("note", "note.source", "Source", map[string]string{
-		"related": "note.target,note.source,note.missing",
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	links, err := s.Links("note.source")
+	fd, err := s.GetField("note", "related")
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolvedByTarget := make(map[string]bool, len(links))
-	for _, link := range links {
-		resolvedByTarget[link.ToID] = link.Resolved
+
+	tx, err := s.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO objects(id, type_id, title, body_path) VALUES(?, ?, ?, ?)`,
+		"note.source", "note", "Source", "bodies/note.source.md"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setValueTx(tx, "note.source", fd, []string{"note.target", "note.source", "note.missing"}); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := tx.Query(`SELECT to_object_id, resolved FROM links WHERE from_object_id = ?`, "note.source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	resolvedByTarget := make(map[string]bool)
+	for rows.Next() {
+		var target string
+		var resolved bool
+		if err := rows.Scan(&target, &resolved); err != nil {
+			t.Fatal(err)
+		}
+		resolvedByTarget[target] = resolved
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	if !resolvedByTarget["note.target"] {
 		t.Fatal("existing target is unresolved")
 	}
 	if !resolvedByTarget["note.source"] {
-		t.Fatal("self-reference is unresolved")
+		t.Fatal("self-reference is unresolved inside transaction")
 	}
 	if resolvedByTarget["note.missing"] {
 		t.Fatal("missing target is resolved")
