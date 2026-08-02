@@ -578,9 +578,9 @@ ON CONFLICT(object_id, field_id) DO UPDATE SET value_json = excluded.value_json,
 			return err
 		}
 		for _, target := range stringSlice(value) {
-			resolved := 1
-			if _, err := s.GetObject(target); err != nil {
-				resolved = 0
+			var resolved int
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM objects WHERE id = ?)`, target).Scan(&resolved); err != nil {
+				return err
 			}
 			if _, err := tx.Exec(`INSERT INTO links(from_object_id, to_object_id, kind, relation, field_id, resolved) VALUES(?, ?, 'field', ?, ?, ?)`, objectID, target, fd.Name, fd.ID, resolved); err != nil {
 				return err

@@ -112,6 +112,47 @@ func TestRefreshBodyUpdatesLinkResolutionWithoutBodyChange(t *testing.T) {
 	}
 }
 
+func TestCreateObjectResolvesFieldLinksWithinTransaction(t *testing.T) {
+	s, err := Init(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	if err := s.CreateType("note"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddField("note", "related", domain.FieldRefList, false, false, nil, "note"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateObject("note", "note.target", "Target", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateObject("note", "note.source", "Source", map[string]string{
+		"related": "note.target,note.source,note.missing",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	links, err := s.Links("note.source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedByTarget := make(map[string]bool, len(links))
+	for _, link := range links {
+		resolvedByTarget[link.ToID] = link.Resolved
+	}
+	if !resolvedByTarget["note.target"] {
+		t.Fatal("existing target is unresolved")
+	}
+	if !resolvedByTarget["note.source"] {
+		t.Fatal("self-reference is unresolved")
+	}
+	if resolvedByTarget["note.missing"] {
+		t.Fatal("missing target is resolved")
+	}
+}
+
 func operationCount(t *testing.T, s *Store) int {
 	t.Helper()
 	var count int
